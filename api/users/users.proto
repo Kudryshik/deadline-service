@@ -1,0 +1,22 @@
+syntax = "proto3";
+package users;
+option go_package = "deadline-service/internal/pb/users;userspb";
+
+import "google/api/annotations.proto";
+
+service UsersService {
+  rpc Register(RegisterRequest) returns (User) {
+    option (google.api.http) = { post: "/api/users/register" body: "*" };
+  }
+  rpc Login(LoginRequest) returns (LoginResponse) {
+    option (google.api.http) = { post: "/api/users/login" body: "*" };
+  }
+  rpc GetMe(GetMeRequest) returns (User) {
+    option (google.api.http) = { get: "/api/users/me" };
+  }
+}
+message RegisterRequest { string name = 1; string email = 2; string password = 3; }
+message LoginRequest { string email = 1; string password = 2; }
+message LoginResponse { string token = 1; }
+message GetMeRequest {}
+message User { string id = 1; string name = 2; string email = 3; }

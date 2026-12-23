@@ -1,0 +1,165 @@
+x-postgres: &postgres
+  image: postgres:16-alpine
+  environment: &pg-env
+    POSTGRES_USER: deadline
+    POSTGRES_PASSWORD: deadline
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U deadline -d $$POSTGRES_DB"]
+    interval: 3s
+    timeout: 3s
+    retries: 20
+
+x-app-env: &app-env
+  JWT_SECRET: ${JWT_SECRET:-local-development-secret-change-before-deployment}
+
+services:
+  users-db:
+    <<: *postgres
+    environment:
+      <<: *pg-env
+      POSTGRES_DB: users
+    volumes:
+      - users-data:/var/lib/postgresql/data
+  deadlines-db:
+    <<: *postgres
+    environment:
+      <<: *pg-env
+      POSTGRES_DB: deadlines
+    volumes:
+      - deadlines-data:/var/lib/postgresql/data
+  reminders-db:
+    <<: *postgres
+    environment:
+      <<: *pg-env
+      POSTGRES_DB: reminders
+    volumes:
+      - reminders-data:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  kafka:
+    image: apache/kafka:3.9.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_NUM_PARTITIONS: 1
+      KAFKA_LOG_DIRS: /tmp/kraft-combined-logs
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+    volumes:
+      - kafka-data:/tmp/kraft-combined-logs
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 10s
+      retries: 25
+
+  kafka-init:
+    image: apache/kafka:3.9.0
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "kafka:9092", "--create", "--if-not-exists", "--topic", "deadline.events", "--partitions", "1", "--replication-factor", "1"]
+
+  users:
+    build:
+      context: .
+      args:
+        SERVICE: users
+    environment:
+      <<: *app-env
+      DATABASE_URL: postgres://deadline:deadline@users-db:5432/users?sslmode=disable
+    ports:
+      - "127.0.0.1:8081:8080"
+      - "127.0.0.1:9091:9090"
+    depends_on:
+      users-db:
+        condition: service_healthy
+
+  deadlines:
+    build:
+      context: .
+      args:
+        SERVICE: deadlines
+    environment:
+      <<: *app-env
+      DATABASE_URL: postgres://deadline:deadline@deadlines-db:5432/deadlines?sslmode=disable
+      REDIS_ADDR: redis:6379
+      USERS_GRPC_ADDR: users:9090
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:-local-internal-token-change-before-deployment}
+      KAFKA_BROKER: kafka:9092
+    ports:
+      - "127.0.0.1:8082:8080"
+      - "127.0.0.1:9092:9090"
+    depends_on:
+      users:
+        condition: service_started
+      deadlines-db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+
+  reminders:
+    build:
+      context: .
+      args:
+        SERVICE: reminders
+    environment:
+      <<: *app-env
+      DATABASE_URL: postgres://deadline:deadline@reminders-db:5432/reminders?sslmode=disable
+      DEADLINES_GRPC_ADDR: deadlines:9090
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:-local-internal-token-change-before-deployment}
+      KAFKA_BROKER: kafka:9092
+    ports:
+      - "127.0.0.1:8083:8080"
+      - "127.0.0.1:9093:9090"
+    depends_on:
+      deadlines:
+        condition: service_started
+      reminders-db:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:v0.7.2
+    ports:
+      - "127.0.0.1:8084:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: deadlines
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+
+  swagger:
+    image: swaggerapi/swagger-ui:v5.18.2
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      URLS: '[{"url":"/spec/users/users.swagger.json","name":"Users"},{"url":"/spec/deadlines/deadlines.swagger.json","name":"Deadlines"},{"url":"/spec/reminders/reminders.swagger.json","name":"Reminders"}]'
+    volumes:
+      - ./internal/pb/swagger:/usr/share/nginx/html/spec:ro
+
+volumes:
+  users-data:
+  deadlines-data:
+  reminders-data:
+  kafka-data:

@@ -1,0 +1,26 @@
+syntax = "proto3";
+package reminders;
+option go_package = "deadline-service/internal/pb/reminders;reminderspb";
+
+import "google/api/annotations.proto";
+
+service RemindersService {
+  rpc List(ListRequest) returns (ListResponse) {
+    option (google.api.http) = { get: "/api/reminders" };
+  }
+  rpc MarkRead(MarkReadRequest) returns (Reminder) {
+    option (google.api.http) = { patch: "/api/reminders/{id}/read" body: "*" };
+  }
+}
+message ListRequest {}
+message ListResponse { repeated Reminder reminders = 1; }
+message MarkReadRequest { string id = 1; }
+message Reminder {
+  string id = 1;
+  string deadline_id = 2;
+  string title = 3;
+  string remind_at = 4;
+  string status = 5;
+  bool read = 6;
+  string sent_at = 7;
+}
