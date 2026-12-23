@@ -100,7 +100,7 @@ services:
       <<: *app-env
       DATABASE_URL: postgres://deadline:deadline@deadlines-db:5432/deadlines?sslmode=disable
       REDIS_ADDR: redis:6379
-      USERS_GRPC_ADDR: users:9090
+      USERS_GRPC_ADDR: "passthrough:///users:9090"
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:-local-internal-token-change-before-deployment}
       KAFKA_BROKER: kafka:9092
     ports:
@@ -124,7 +124,7 @@ services:
     environment:
       <<: *app-env
       DATABASE_URL: postgres://deadline:deadline@reminders-db:5432/reminders?sslmode=disable
-      DEADLINES_GRPC_ADDR: deadlines:9090
+      DEADLINES_GRPC_ADDR: "passthrough:///deadlines:9090"
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:-local-internal-token-change-before-deployment}
       KAFKA_BROKER: kafka:9092
     ports:
